@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Crypto Alerts</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    body { font-family: Arial; margin: 20px; }
+    input, select, button { margin: 5px; padding: 6px 8px; }
+    #log { margin-top: 20px; border: 1px solid #ccc; padding: 10px; height: 260px; overflow-y: auto; background:#fafafa }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <h2>📈 Crypto Price Alerts</h2>
+
+  <div class="row">
+    <input type="text" id="coinId" placeholder="coin id (e.g. bitcoin)" required>
+    <select id="ruleType">
+      <option value="price_above">Above</option>
+      <option value="price_below">Below</option>
+    </select>
+    <input type="number" id="threshold" step="0.01" placeholder="threshold" required>
+    <button id="setBtn">Set Alert</button>
+  </div>
+
+  <div id="log"></div>
+
+  <script>
+    function getOrCreateUserId() {
+      let id = localStorage.getItem("userId");
+      if (!id) { id = crypto.randomUUID(); localStorage.setItem("userId", id); }
+      return id;
+    }
+    const USER_ID = getOrCreateUserId();
+
+    const log = (msg) => {
+      const div = document.getElementById("log");
+      const ts = new Date().toLocaleTimeString();
+      div.innerHTML += `[${ts}] ${msg}<br>`;
+      div.scrollTop = div.scrollHeight;
+    };
+
+    const socket = io();
+    socket.emit("user-room", { userId: USER_ID });
+    socket.on("price", (d) => log(`💲 ${d.coinId}: $${d.price} (${d.source})`));
+    socket.on("alert", (d) => log(`🚨 ALERT: ${d.coinId} ${d.rule} @ $${d.price}`));
+
+    document.getElementById("setBtn").addEventListener("click", async () => {
+      const coinId = document.getElementById("coinId").value.trim();
+      const ruleType = document.getElementById("ruleType").value;
+      const threshold = parseFloat(document.getElementById("threshold").value);
+      if (!coinId || Number.isNaN(threshold)) { alert("Fill all fields"); return; }
+
+      await fetch("/api/subscriptions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: USER_ID, coinId })
+      });
+
+      const res = await fetch("/api/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: USER_ID, coinId, ruleType, params: { threshold } })
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(()=>({error:"Unknown error"}));
+        log("❌ Failed to create alert: " + (e.error || res.statusText));
+        return;
+      }
+
+      socket.emit("subscribe", { coinId });
+      log(`✅ Alert set for ${coinId} (${ruleType} ${threshold})`);
+    });
+  </script>
+</body>
+</html>
